@@ -188,11 +188,13 @@ def _run(app, out):
             app.root.clipboard_append("https://youtu.be/rechtsklick")
             app.url_entry.delete(0, "end")
             m = app.build_context_menu(app.url_entry)
-            m.post(app.url_entry.winfo_rootx() + 40, app.url_entry.winfo_rooty() + 20)
+            if not core.IS_WIN:  # unter Windows hält ein offenes Menü das Fenster an
+                m.post(app.url_entry.winfo_rootx() + 40, app.url_entry.winfo_rooty() + 20)
             return m
 
         menu = _ui(app, ctx_test)
-        _shot(app, out, "03d-rechtsklick-menue", full=True)
+        if not core.IS_WIN:
+            _shot(app, out, "03d-rechtsklick-menue", full=True)
 
         def ctx_paste():
             menu.invoke(2)  # Einfügen
@@ -319,9 +321,14 @@ def _run(app, out):
               "Kapitel mit Cover: %s" % sums)
 
         # Suchfenster mit Player (Testvideo vom eigenen Webserver)
+        _wait(lambda: app.setup_complete, 15 * 60)
+        for k, v in app.tools.versions().items():
+            say("  %s: %s" % (k, v))
         if not core.IS_WIN:
             os.environ["YTD_MPV_VO"] = "x11"  # virtueller Bildschirm ohne Grafikkarte
         say("  Player:", app.tools.mpv, "vorhanden" if app.tools.has_player() else "FEHLT", app.player_error or "")
+        if os.path.isdir(app.tools.dir):
+            say("  Werkzeuge:", sorted(os.listdir(app.tools.dir)))
         check(app.tools.has_player(), "Player eingerichtet")
         sw = _ui(app, app.open_search)
         _ui(app, sw.qvar.set, "DeLorean")

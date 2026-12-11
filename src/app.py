@@ -37,6 +37,7 @@ class App:
         self.outdir = self.settings.get("outdir") or core.default_download_dir()
         self.tools = core.Tools()
         self.ready = False
+        self.setup_complete = False
         self.player_ready = False
         self.setup_failed = None
         self.load_error = None
@@ -364,7 +365,9 @@ class App:
         if not names and not need_player:
             self._set_ready(True)
             self.player_ready = True
+            self.setup_complete = True
             return
+        self.setup_complete = False
         self._set_ready(not names)
         self.setup_failed = None
 
@@ -829,6 +832,7 @@ class App:
                 elif kind == "setup_core_ok":
                     self._set_ready(True)
                 elif kind == "setup_ok":
+                    self.setup_complete = True
                     self._set_ready(True)
                     self.player_ready = self.tools.has_player()
                     if ev[1]:
