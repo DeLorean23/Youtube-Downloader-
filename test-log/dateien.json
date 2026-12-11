@@ -1,0 +1,116 @@
+{
+ "Testvideo (0.03-0.09).mp4": {
+  "datei": "selftest-out\\downloads\\Testvideo (0.03-0.09).mp4",
+  "dauer": 6.0,
+  "codecs": [
+   "h264",
+   "aac"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Testvideo"
+  }
+ },
+ "Testvideo (0.05-0.12).mp3": {
+  "datei": "selftest-out\\downloads\\Testvideo (0.05-0.12).mp3",
+  "dauer": 7.0,
+  "codecs": [
+   "mp3"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Testvideo"
+  }
+ },
+ "Testvideo.mp3": {
+  "datei": "selftest-out\\downloads\\Testvideo.mp3",
+  "dauer": 20.0,
+  "codecs": [
+   "mp3"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Testvideo"
+  }
+ },
+ "Testvideo.mp4": {
+  "datei": "selftest-out\\downloads\\Testvideo.mp4",
+  "dauer": 20.0,
+  "codecs": [
+   "h264",
+   "aac"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Testvideo"
+  }
+ },
+ "Test Liste\\01 - Testvideo.mp3": {
+  "datei": "selftest-out\\downloads\\Test Liste\\01 - Testvideo.mp3",
+  "dauer": 20.0,
+  "codecs": [
+   "mp3"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Testvideo",
+   "album": "Test Liste",
+   "track": "1"
+  }
+ },
+ "Test Liste\\03 - Testvideo.mp3": {
+  "datei": "selftest-out\\downloads\\Test Liste\\03 - Testvideo.mp3",
+  "dauer": 20.0,
+  "codecs": [
+   "mp3"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Testvideo",
+   "album": "Test Liste",
+   "track": "3"
+  }
+ },
+ "Testvideo\\01 - Intro.mp3": {
+  "datei": "selftest-out\\downloads\\Testvideo\\01 - Intro.mp3",
+  "dauer": 6.02,
+  "codecs": [
+   "mp3"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Intro",
+   "artist": "DeLorean23",
+   "album": "Testvideo",
+   "track": "1/3"
+  }
+ },
+ "Testvideo\\02 - Teil Zwei – Über Äpfel.mp3": {
+  "datei": "selftest-out\\downloads\\Testvideo\\02 - Teil Zwei – Über Äpfel.mp3",
+  "dauer": 7.03,
+  "codecs": [
+   "mp3"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Teil Zwei – Über Äpfel",
+   "artist": "DeLorean23",
+   "album": "Testvideo",
+   "track": "2/3"
+  }
+ },
+ "Testvideo\\03 - Ende_Schluss.mp3": {
+  "datei": "selftest-out\\downloads\\Testvideo\\03 - Ende_Schluss.mp3",
+  "dauer": 7.0,
+  "codecs": [
+   "mp3"
+  ],
+  "cover": false,
+  "tags": {
+   "title": "Ende/Schluss",
+   "artist": "DeLorean23",
+   "album": "Testvideo",
+   "track": "3/3"
+  }
+ }
+}
