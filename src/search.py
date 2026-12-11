@@ -65,6 +65,9 @@ class SearchWindow:
 
         body = ttk.Frame(outer)
         body.pack(fill="both", expand=True, pady=(10, 0))
+        # rechte Seite zuerst einpacken, damit Player und Knöpfe immer ganz sichtbar sind
+        right = ttk.Frame(body, padding=(14, 0, 0, 0))
+        right.pack(side="right", fill="y")
         left = ttk.Frame(body)
         left.pack(side="left", fill="both", expand=True)
         self.tree = ttk.Treeview(left, columns=("title", "channel", "dur"), show="tree headings",
@@ -81,8 +84,7 @@ class SearchWindow:
         self.tree.bind("<Return>", lambda e: self.play())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._selected())
 
-        right = ttk.Frame(body, padding=(14, 0, 0, 0))
-        right.pack(side="left", fill="y")
+
         # Player-Fläche 16:9
         self.screen = tk.Frame(right, bg="black", width=480, height=270, highlightthickness=0)
         self.screen.pack()
