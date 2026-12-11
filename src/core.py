@@ -248,8 +248,14 @@ class Tools:
                     os.makedirs(work)
                     r = subprocess.run([tmp, "--appimage-extract"], cwd=work, capture_output=True,
                                        env=child_env(), timeout=600)
-                    root = os.path.join(work, "squashfs-root")
-                    if r.returncode != 0 or not os.path.isfile(os.path.join(root, "AppRun")):
+                    # neuere AppImages entpacken nach "AppDir" und legen "squashfs-root" als Verweis an
+                    root = None
+                    for cand in ("squashfs-root", "AppDir"):
+                        c = os.path.realpath(os.path.join(work, cand))
+                        if os.path.isfile(os.path.join(c, "AppRun")):
+                            root = c
+                            break
+                    if r.returncode != 0 or root is None:
                         raise RuntimeError("mpv-AppImage konnte nicht entpackt werden")
                     dest = os.path.join(self.dir, "mpv-app")
                     shutil.rmtree(dest, ignore_errors=True)
