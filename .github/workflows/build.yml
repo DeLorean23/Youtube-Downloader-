@@ -19,7 +19,7 @@ jobs:
           python-version: "3.12"
 
       - name: Werkzeuge installieren
-        run: python -m pip install --upgrade pip pyinstaller pillow certifi py7zr
+        run: python -m pip install --upgrade pip pyinstaller pillow certifi
 
       - name: EXE bauen
         run: >
@@ -31,7 +31,6 @@ jobs:
           --add-data "src/logo.png;."
           --paths src
           --hidden-import selftest --hidden-import search --hidden-import theme --hidden-import i18n
-          --collect-submodules py7zr
           src/app.py
 
       - name: Selbsttest Windows

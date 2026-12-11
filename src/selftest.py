@@ -329,6 +329,12 @@ def _run(app, out):
         say("  Player:", app.tools.mpv, "vorhanden" if app.tools.has_player() else "FEHLT", app.player_error or "")
         if os.path.isdir(app.tools.dir):
             say("  Werkzeuge:", sorted(os.listdir(app.tools.dir)))
+            ma = os.path.join(app.tools.dir, "mpv-app")
+            if os.path.isdir(ma):
+                for n in sorted(os.listdir(ma))[:30]:
+                    full = os.path.join(ma, n)
+                    say("    mpv-app/%s %s" % (n, ("-> " + os.readlink(full)) if os.path.islink(full) else
+                                             ("dir" if os.path.isdir(full) else os.path.getsize(full))))
         check(app.tools.has_player(), "Player eingerichtet")
         sw = _ui(app, app.open_search)
         _ui(app, sw.qvar.set, "DeLorean")

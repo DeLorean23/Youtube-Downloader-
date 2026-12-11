@@ -222,15 +222,24 @@ class Tools:
                 tmp = os.path.join(self.dir, "mpv.download")
                 _download(url, tmp, lambda p: progress and progress("mpv", p))
                 if IS_WIN:
-                    import py7zr
-                    with py7zr.SevenZipFile(tmp, "r") as z:
-                        names = [n for n in z.getnames() if n.replace("\\", "/").split("/")[-1] == "mpv.exe"]
-                        if not names:
-                            raise RuntimeError("mpv.exe nicht im Archiv")
-                        z.extract(path=os.path.join(self.dir, "mpv-tmp"), targets=names)
-                    src = os.path.join(self.dir, "mpv-tmp", names[0])
-                    _replace(src, os.path.join(self.dir, "mpv.exe"))
-                    shutil.rmtree(os.path.join(self.dir, "mpv-tmp"), ignore_errors=True)
+                    # 7-Zip-Archiv mit dem offiziellen 7zr.exe entpacken
+                    seven = os.path.join(self.dir, "7zr.exe")
+                    if not os.path.isfile(seven):
+                        _download("https://www.7-zip.org/a/7zr.exe", seven + ".download", None)
+                        _replace(seven + ".download", seven)
+                    work = os.path.join(self.dir, "mpv-tmp")
+                    shutil.rmtree(work, ignore_errors=True)
+                    r = run_hidden([seven, "x", "-y", "-o" + work, tmp, "mpv.exe", "-r"], timeout=600)
+                    found = None
+                    for root_, _d, files in os.walk(work):
+                        if "mpv.exe" in files:
+                            found = os.path.join(root_, "mpv.exe")
+                            break
+                    if not found:
+                        raise RuntimeError("mpv.exe nicht entpackt: " + (r.stdout or "")[-300:])
+                    _replace(found, os.path.join(self.dir, "mpv.exe"))
+                    shutil.rmtree(work, ignore_errors=True)
+                    os.remove(tmp)
                     self.mpv = os.path.join(self.dir, "mpv.exe")
                 else:
                     _make_exec(tmp)
