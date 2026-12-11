@@ -39,7 +39,8 @@ jobs:
         run: |
           $p = Start-Process -FilePath "dist\Youtube-Downloader.exe" -ArgumentList "--selftest","selftest-out" -Wait -PassThru
           Get-Content selftest-out\selbsttest.txt -Encoding utf8
-          exit $p.ExitCode
+          $r = Get-Content selftest-out\ergebnis.txt -ErrorAction SilentlyContinue
+          if ($r -ne "OK") { Write-Error "Selbsttest fehlgeschlagen"; exit 1 }
 
       - name: Testprotokoll speichern (Zweig test-logs)
         if: always()

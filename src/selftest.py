@@ -133,8 +133,11 @@ def _run(app, out):
         # über einen kleinen Webserver ausliefern (wie eine echte Video-Adresse)
         import functools
         import http.server
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=test_dir)
-        handler.log_message = lambda *a, **k: None
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a, **k):  # Fenster-Programm hat keine Konsole
+                pass
+
+        handler = functools.partial(Quiet, directory=test_dir)
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         file_url = "http://127.0.0.1:%d/Testvideo.mp4" % srv.server_address[1]
@@ -150,8 +153,8 @@ def _run(app, out):
         # Link laden wie ein Nutzer
         _ui(app, app.url_var.set, file_url)
         _ui(app, app.on_load)
-        _wait(lambda: app.info is not None, 120)
-        check(app.info is not None and app.info.get("type") == "video", "Video-Infos geladen")
+        _wait(lambda: app.info is not None or app.load_error, 180)
+        check(app.info is not None and app.info.get("type") == "video", "Video-Infos geladen %s" % (app.load_error or ""))
         if app.info is None:
             raise RuntimeError("keine Infos")
         say("  Auflösungen:", app.info.get("resolutions"))

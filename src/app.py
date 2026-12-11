@@ -51,6 +51,7 @@ class App:
         self.tools = core.Tools()
         self.ready = False
         self.setup_failed = None
+        self.load_error = None
         self.info = None          # aktuell geladenes Video / Playlist
         self.thumb_img = None
         self.jobs = []
@@ -668,6 +669,7 @@ class App:
                     self.thumb_img = None
                     self.show_info(ev[1])
                 elif kind == "info_fail":
+                    self.load_error = ev[1]
                     self.btn_load.state(["!disabled"])
                     self.info = None
                     self._empty_card(self.T("load_fail", e=ev[1][:400]))
