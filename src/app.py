@@ -64,7 +64,8 @@ class App:
 
         root.title(tr("app_title", self.lang))
         root.configure(bg=BG)
-        root.geometry("1060x830")
+        h = min(830, max(640, root.winfo_screenheight() - 90))
+        root.geometry("1060x%d" % h)
         root.minsize(860, 640)
         try:
             if core.IS_WIN:
