@@ -1,0 +1,79 @@
+name: Windows-EXE bauen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Werkzeuge installieren
+        run: python -m pip install --upgrade pip pyinstaller pillow
+
+      - name: EXE bauen
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name Youtube-Downloader
+          --icon src/icon.ico
+          --version-file src/version.txt
+          --add-data "src/icon.ico;."
+          --add-data "src/logo.png;."
+          --paths src
+          --hidden-import selftest
+          src/app.py
+
+      - name: Selbsttest (Oberfläche, alle Download-Arten)
+        timeout-minutes: 40
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\Youtube-Downloader.exe" -ArgumentList "--selftest","selftest-out" -Wait -PassThru
+          Get-Content selftest-out\selbsttest.txt -Encoding utf8
+          exit $p.ExitCode
+
+      - name: Testprotokoll speichern (Zweig test-logs)
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p /tmp/log
+          if [ -d selftest-out ]; then
+            cp selftest-out/*.png selftest-out/*.txt selftest-out/*.json /tmp/log/ 2>/dev/null || true
+          fi
+          [ "$(ls -A /tmp/log)" ] || echo "kein Ergebnis" > /tmp/log/leer.txt
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git checkout --orphan test-logs-tmp
+          git rm -rqf --cached . || true
+          rm -rf test-log && mkdir test-log && cp /tmp/log/* test-log/
+          git add -f test-log
+          git commit -qm "Selbsttest ${{ github.run_number }}"
+          git push -f origin HEAD:test-logs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Youtube-Downloader
+          path: dist/Youtube-Downloader.exe
+
+      - name: Veröffentlichen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Youtube Downloader 1.0 (Build ${{ github.run_number }})
+          make_latest: true
+          body: |
+            **Youtube Downloader** für Windows (64-bit) – Deutsch / English / Italiano.
+
+            Einfach `Youtube-Downloader.exe` herunterladen und starten, keine Installation nötig.
+
+            Created by DeLorean23
+          files: dist/Youtube-Downloader.exe
