@@ -24,22 +24,9 @@ except Exception:  # pragma: no cover
 import core
 from i18n import LANGS, tr
 
-VERSION = "1.0"
+VERSION = "1.1"
 
-# Farben wie in DeLorean Tube
-BG = "#0f0f0f"
-CARD = "#1e1e1e"
-CARD2 = "#272727"
-TEXT = "#f1f1f1"
-DIM = "#aaaaaa"
-ACCENT = "#ff3b30"
-ACCENT_DARK = "#c62a21"
-GREEN = "#3ddc84"
-
-
-def resource(name):
-    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base, name)
+from theme import BG, CARD, CARD2, TEXT, DIM, ACCENT, ACCENT_DARK, GREEN, resource
 
 
 class App:
@@ -50,6 +37,7 @@ class App:
         self.outdir = self.settings.get("outdir") or core.default_download_dir()
         self.tools = core.Tools()
         self.ready = False
+        self.player_ready = False
         self.setup_failed = None
         self.load_error = None
         self.info = None          # aktuell geladenes Video / Playlist
@@ -60,6 +48,9 @@ class App:
         self.events = queue.Queue()
         self.current = None
         self.texts = []           # (widget, key, attr) – für Sprachwechsel
+        self.search_win = None
+        self.pl_checked = None    # ausgewählte Playlist-Einträge (Index)
+        self.player_error = None
         self.selftest_dir = selftest_dir
 
         root.title(tr("app_title", self.lang))
@@ -135,6 +126,9 @@ class App:
         s.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT, rowheight=26,
                     borderwidth=0)
         s.map("Treeview", background=[("selected", "#3a3a3a")], foreground=[("selected", TEXT)])
+        s.configure("Check.Treeview", background=BG, fieldbackground=BG, foreground=TEXT, rowheight=26,
+                    borderwidth=0)
+        s.map("Check.Treeview", background=[("selected", BG)], foreground=[("selected", TEXT)])
         s.configure("Treeview.Heading", background=CARD2, foreground=DIM, borderwidth=0, padding=6)
         s.map("Treeview.Heading", background=[("active", CARD2)])
         s.configure("Vertical.TScrollbar", background=CARD2, troughcolor=CARD, arrowcolor=DIM, borderwidth=0,
@@ -170,7 +164,9 @@ class App:
         self.lbl_title.pack(side="left")
         self.btn_update = self._t(ttk.Button(top, command=self.on_update), "update")
         self.btn_update.pack(side="right")
-        self.lang_box = ttk.Combobox(top, state="readonly", width=10, values=[n for _, n in LANGS])
+        self.btn_search = self._t(ttk.Button(top, style="Accent.TButton", command=self.open_search), "search_btn")
+        self.btn_search.pack(side="right", padx=(0, 10))
+        self.lang_box = ttk.Combobox(top, state="readonly", width=12, values=[n for _, n in LANGS])
         self.lang_box.current([c for c, _ in LANGS].index(self.lang) if self.lang in [c for c, _ in LANGS] else 0)
         self.lang_box.bind("<<ComboboxSelected>>", self.on_lang)
         self.lang_box.pack(side="right", padx=(0, 10))
@@ -184,6 +180,7 @@ class App:
         self.url_entry = ttk.Entry(urlrow, textvariable=self.url_var, font=(self.font[0], 11))
         self.url_entry.pack(side="left", fill="x", expand=True, ipady=3)
         self.url_entry.bind("<Return>", lambda e: self.on_load())
+        self.add_context_menu(self.url_entry)
         self.btn_paste = self._t(ttk.Button(urlrow, command=self.on_paste), "paste")
         self.btn_paste.pack(side="left", padx=(8, 0))
         self.btn_load = self._t(ttk.Button(urlrow, style="Accent.TButton", command=self.on_load), "load")
@@ -226,7 +223,7 @@ class App:
         tf = ttk.Frame(outer)
         tf.pack(fill="both", expand=True, pady=(8, 6))
         self.tree = ttk.Treeview(tf, columns=("title", "kind", "status"), show="headings", selectmode="extended",
-                                 height=7)
+                                 height=4)
         self.tree.column("title", width=430, anchor="w")
         self.tree.column("kind", width=240, anchor="w")
         self.tree.column("status", width=220, anchor="w")
@@ -256,6 +253,64 @@ class App:
         ttk.Label(foot, text="v%s · Created by DeLorean23" % VERSION, style="Dim.TLabel").pack(side="right")
         self._headings()
         self.url_entry.focus_set()
+
+    # ------------------------------------------------------------ Rechtsklick-Menü
+
+    def add_context_menu(self, widget):
+        widget.bind("<Button-3>", lambda e: self._context_menu(e, widget), add="+")
+        if sys.platform == "darwin":
+            widget.bind("<Button-2>", lambda e: self._context_menu(e, widget), add="+")
+
+    def _context_menu(self, event, w):
+        w.focus_set()
+        m = self.build_context_menu(w)
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+    def build_context_menu(self, w):
+        m = tk.Menu(self.root, tearoff=0, bg=CARD2, fg=TEXT, activebackground=ACCENT, activeforeground="white",
+                    bd=0, relief="flat")
+
+        def has_sel():
+            try:
+                return bool(w.selection_present())
+            except tk.TclError:
+                return False
+
+        def paste():
+            try:
+                text = self.root.clipboard_get()
+            except tk.TclError:
+                return
+            if has_sel():
+                w.delete("sel.first", "sel.last")
+            w.insert("insert", text.strip())
+
+        def select_all():
+            w.select_range(0, "end")
+            w.icursor("end")
+
+        m.add_command(label=self.T("cut"), command=lambda: w.event_generate("<<Cut>>"),
+                      state="normal" if has_sel() else "disabled")
+        m.add_command(label=self.T("copy"), command=lambda: w.event_generate("<<Copy>>"),
+                      state="normal" if has_sel() else "disabled")
+        m.add_command(label=self.T("paste"), command=paste)
+        m.add_separator()
+        m.add_command(label=self.T("select_all_text"), command=select_all)
+        self.ctx_menu = m
+        return m
+
+    def open_search(self):
+        if self.search_win is not None and self.search_win.alive():
+            self.search_win.win.deiconify()
+            self.search_win.win.lift()
+            self.search_win.entry.focus_set()
+            return self.search_win
+        import search
+        self.search_win = search.SearchWindow(self)
+        return self.search_win
 
     def _headings(self):
         self.tree.heading("title", text=self.T("col_title"))
@@ -298,23 +353,36 @@ class App:
             self._empty_card()
         if self.ready:
             self.status_lbl.configure(text=self.T("setup_done"))
+        if self.search_win is not None and self.search_win.alive():
+            self.search_win.refresh_texts()
 
     # ------------------------------------------------------------ Einrichtung / Update
 
     def setup_tools(self, force):
         names = ["yt-dlp", "ffmpeg", "deno"] if force else self.tools.missing()
-        if not names:
+        need_player = force or not self.tools.has_player()
+        if not names and not need_player:
             self._set_ready(True)
+            self.player_ready = True
             return
-        self._set_ready(False)
+        self._set_ready(not names)
         self.setup_failed = None
 
         def run():
             try:
-                self.tools.install(names, progress=lambda n, p: self.events.put(("setup", n, p)))
-                self.events.put(("setup_ok", force))
+                if names:
+                    self.tools.install(names, progress=lambda n, p: self.events.put(("setup", n, p)))
+                    self.events.put(("setup_core_ok", None))
             except Exception as e:
                 self.events.put(("setup_fail", str(e)))
+                return
+            if need_player:
+                try:
+                    self.tools.install_player(progress=lambda n, p: self.events.put(("setup", n, p)))
+                    self.player_error = None
+                except Exception as e:
+                    self.player_error = str(e)
+            self.events.put(("setup_ok", force))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -455,6 +523,19 @@ class App:
             self.res_box.current(idx)
         self.res_box.bind("<<ComboboxSelected>>", lambda e: setattr(self, "_res_idx", self.res_box.current()))
         self.res_box.pack(side="left", padx=(6, 0))
+        # Tonspur (nur wenn das Video mehrere hat)
+        self.audio_langs = [t["lang"] for t in info.get("audio_tracks") or []]
+        self.audio_box = None
+        if self.audio_langs:
+            arow = ttk.Frame(grid, style="Card.TFrame")
+            arow.grid(row=0, column=1, sticky="w", padx=(12, 0))
+            ttk.Label(arow, text=self.T("audio_track"), style="CardDim.TLabel").pack(side="left")
+            names = [t["name"] + (" (" + self.T("original") + ")" if t["original"] else "")
+                     for t in info["audio_tracks"]]
+            self.audio_box = ttk.Combobox(arow, state="readonly", width=30, values=names)
+            self.audio_box.current(min(getattr(self, "_audio_idx", 0), len(names) - 1) if prev is not None else 0)
+            self.audio_box.bind("<<ComboboxSelected>>", lambda e: setattr(self, "_audio_idx", self.audio_box.current()))
+            self.audio_box.pack(side="left", padx=(6, 0))
         n = len(info.get("chapters") or [])
         chap = ttk.Radiobutton(grid, text=self.T("chapters", n=n) if n >= 2 else self.T("no_chapters"),
                                value="chapters", variable=o["mode"], style="Card.TRadiobutton",
@@ -499,30 +580,113 @@ class App:
         need_res = m == "mp4" or (sec and o["sfmt"].get() == "mp4")
         self.res_box.state(["readonly", "!disabled"] if need_res and self.res_values else ["disabled"])
 
+    def _check_images(self):
+        if getattr(self, "_chk_on", None) is None and Image is not None:
+            from PIL import ImageDraw
+            def box(on):
+                im = Image.new("RGBA", (72, 72), (0, 0, 0, 0))
+                d = ImageDraw.Draw(im)
+                if on:
+                    d.rounded_rectangle((4, 4, 68, 68), radius=12, fill=(61, 220, 132, 255))
+                    d.line([(18, 38), (31, 52), (55, 22)], fill=(15, 15, 15, 255), width=9, joint="curve")
+                else:
+                    d.rounded_rectangle((6, 6, 66, 66), radius=12, outline=(120, 120, 120, 255), width=5)
+                return ImageTk.PhotoImage(im.resize((18, 18), Image.LANCZOS))
+            self._chk_on, self._chk_off = box(True), box(False)
+        return getattr(self, "_chk_on", None), getattr(self, "_chk_off", None)
+
     def _playlist_options(self, parent, prev):
         info = self.info
-        n = len(info["entries"])
+        entries = info["entries"]
+        n = len(entries)
+        if prev is None or self.pl_checked is None:
+            self.pl_checked = set(range(n))   # am Anfang alle ausgewählt
         o = self.opt = {"mode": tk.StringVar(value=prev["mode"].get() if prev else "mp3"), "q": tk.StringVar()}
-        grid = ttk.Frame(parent, style="Card.TFrame")
-        grid.pack(anchor="w")
-        ttk.Radiobutton(grid, text=self.T("all_mp3", n=n), value="mp3", variable=o["mode"],
-                        style="Card.TRadiobutton", command=self._pl_mode).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Radiobutton(grid, text=self.T("all_mp4", n=n), value="mp4", variable=o["mode"],
-                        style="Card.TRadiobutton", command=self._pl_mode).grid(row=1, column=0, sticky="w", pady=2)
-        qrow = ttk.Frame(grid, style="Card.TFrame")
-        qrow.grid(row=1, column=1, sticky="w", padx=(12, 0))
-        ttk.Label(qrow, text=self.T("quality_all"), style="CardDim.TLabel").pack(side="left")
+        row = ttk.Frame(parent, style="Card.TFrame")
+        row.pack(anchor="w", fill="x")
+        ttk.Radiobutton(row, text=self.T("as_mp3"), value="mp3", variable=o["mode"], style="Card.TRadiobutton",
+                        command=self._pl_mode).pack(side="left")
+        ttk.Radiobutton(row, text=self.T("as_mp4"), value="mp4", variable=o["mode"], style="Card.TRadiobutton",
+                        command=self._pl_mode).pack(side="left", padx=(14, 0))
+        ttk.Label(row, text="   " + self.T("quality_all"), style="CardDim.TLabel").pack(side="left")
         self.pl_heights = [1080, 720, 480, 360]
         vals = [self.T("best_below", h=h) for h in self.pl_heights[:-1]] + ["360p"]
-        self.q_box = ttk.Combobox(qrow, state="readonly", width=28, values=vals, textvariable=o["q"])
+        self.q_box = ttk.Combobox(row, state="readonly", width=26, values=vals, textvariable=o["q"])
         self.q_box.current(getattr(self, "_q_idx", 0))
         self.q_box.bind("<<ComboboxSelected>>", lambda e: setattr(self, "_q_idx", self.q_box.current()))
         self.q_box.pack(side="left", padx=(6, 0))
-        self.btn_dl = ttk.Button(parent, text=self.T("download"), style="Accent.TButton", command=self.on_download)
-        self.btn_dl.pack(anchor="w", pady=(12, 0))
-        if n == 0:
-            self.btn_dl.state(["disabled"])
+
+        lf = ttk.Frame(parent, style="Card.TFrame")
+        lf.pack(fill="both", expand=True, pady=(8, 0))
+        self.pl_tree = ttk.Treeview(lf, columns=("nr", "title", "dur"), show="tree headings", height=6,
+                                    selectmode="none", style="Check.Treeview")
+        self.pl_tree.column("#0", width=40, stretch=False, anchor="center")
+        self.pl_tree.column("nr", width=44, stretch=False, anchor="e")
+        self.pl_tree.column("title", width=420, anchor="w")
+        self.pl_tree.column("dur", width=70, stretch=False, anchor="e")
+        self.pl_tree.heading("#0", text="✔")
+        self.pl_tree.heading("nr", text="#")
+        self.pl_tree.heading("title", text=self.T("col_title"))
+        self.pl_tree.heading("dur", text=self.T("duration"))
+        on, off = self._check_images()
+        for i, e in enumerate(entries):
+            self.pl_tree.insert("", "end", iid=str(i), image=on if i in self.pl_checked else off,
+                                values=(i + 1, e["title"], core.fmt_time(e["duration"]) if e.get("duration") else ""),
+                                tags=("on",) if i in self.pl_checked else ("off",))
+        self.pl_tree.tag_configure("off", foreground="#777777")
+        sb = ttk.Scrollbar(lf, orient="vertical", command=self.pl_tree.yview)
+        self.pl_tree.configure(yscrollcommand=sb.set)
+        self.pl_tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.pl_tree.bind("<Button-1>", self._pl_click)
+        self.pl_tree.bind("<space>", lambda e: self._pl_toggle(self.pl_tree.focus()))
+
+        brow = ttk.Frame(parent, style="Card.TFrame")
+        brow.pack(anchor="w", fill="x", pady=(8, 0))
+        self.btn_dl = ttk.Button(brow, text=self.T("download"), style="Accent.TButton", command=self.on_download)
+        self.btn_dl.pack(side="left")
+        ttk.Button(brow, text=self.T("check_all"), command=lambda: self._pl_set_all(True)).pack(side="left", padx=(12, 0))
+        ttk.Button(brow, text=self.T("check_none"), command=lambda: self._pl_set_all(False)).pack(side="left",
+                                                                                               padx=(8, 0))
+        self.pl_count = ttk.Label(brow, text="", style="CardDim.TLabel")
+        self.pl_count.pack(side="left", padx=(12, 0))
+        self._pl_update_count()
         self._pl_mode()
+
+    def _pl_click(self, e):
+        iid = self.pl_tree.identify_row(e.y)
+        if iid and self.pl_tree.identify_region(e.x, e.y) in ("tree", "cell"):
+            self.pl_tree.focus(iid)
+            self._pl_toggle(iid)
+        return "break"
+
+    def _pl_toggle(self, iid):
+        if not iid:
+            return
+        i = int(iid)
+        if i in self.pl_checked:
+            self.pl_checked.discard(i)
+        else:
+            self.pl_checked.add(i)
+        self._pl_paint(i)
+        self._pl_update_count()
+
+    def _pl_paint(self, i):
+        on, off = self._check_images()
+        sel = i in self.pl_checked
+        self.pl_tree.item(str(i), image=on if sel else off, tags=("on",) if sel else ("off",))
+
+    def _pl_set_all(self, value):
+        n = len(self.info["entries"])
+        self.pl_checked = set(range(n)) if value else set()
+        for i in range(n):
+            self._pl_paint(i)
+        self._pl_update_count()
+
+    def _pl_update_count(self):
+        n, m = len(self.pl_checked), len(self.info["entries"])
+        self.pl_count.configure(text=self.T("selected", n=n, m=m))
+        self.btn_dl.state(["!disabled"] if n else ["disabled"])
 
     def _pl_mode(self):
         self.q_box.state(["readonly", "!disabled"] if self.opt["mode"].get() == "mp4" else ["disabled"])
@@ -538,21 +702,30 @@ class App:
             folder = os.path.join(self.outdir, core.safe_name(info["title"]))
             mp3 = self.opt["mode"].get() == "mp3"
             h = self.pl_heights[self.q_box.current()]
+            if not self.pl_checked:
+                messagebox.showwarning(self.T("app_title"), self.T("nothing_selected"))
+                return
             for i, e in enumerate(info["entries"], 1):
+                if (i - 1) not in self.pl_checked:
+                    continue  # Haken entfernt -> nicht herunterladen
                 new.append(core.Job(e["url"], e["title"], "mp3" if mp3 else "mp4", folder,
                                     height=0 if mp3 else h, album=info["title"], track=i,
                                     uploader=e.get("uploader") or ""))
         else:
             m = self.opt["mode"].get()
             url = info["url"]
+            lang = None
+            if self.audio_box is not None and self.audio_box.current() >= 0:
+                lang = self.audio_langs[self.audio_box.current()]
             h = self.res_values[self.res_box.current()] if self.res_values and self.res_box.current() >= 0 else 0
             if m == "mp3":
-                new.append(core.Job(url, info["title"], "mp3", self.outdir, uploader=info["uploader"]))
+                new.append(core.Job(url, info["title"], "mp3", self.outdir, uploader=info["uploader"], audio_lang=lang))
             elif m == "mp4":
-                new.append(core.Job(url, info["title"], "mp4", self.outdir, height=h, uploader=info["uploader"]))
+                new.append(core.Job(url, info["title"], "mp4", self.outdir, height=h, uploader=info["uploader"],
+                                    audio_lang=lang))
             elif m == "chapters":
                 new.append(core.Job(url, info["title"], "chapters", self.outdir, chapters=info["chapters"],
-                                    uploader=info["uploader"]))
+                                    uploader=info["uploader"], audio_lang=lang))
             else:
                 s = core.parse_time(self.opt["from"].get())
                 e = core.parse_time(self.opt["to"].get())
@@ -564,7 +737,7 @@ class App:
                     e = min(e, int(dur + 0.999))
                 fmt = self.opt["sfmt"].get()
                 new.append(core.Job(url, info["title"], "section", self.outdir, height=h if fmt == "mp4" else 0,
-                                    start=s, end=e, section_fmt=fmt, uploader=info["uploader"]))
+                                    start=s, end=e, section_fmt=fmt, uploader=info["uploader"], audio_lang=lang))
         for j in new:
             self.jobs.append(j)
             self.job_rows[j.id] = self.tree.insert("", "end", values=(j.title, self._kind_text(j), ""))
@@ -653,8 +826,11 @@ class App:
                 elif kind == "setup":
                     _, name, p = ev
                     self.status_lbl.configure(text=self.T("setup", what=name, p="" if p is None else "%d %%" % p))
+                elif kind == "setup_core_ok":
+                    self._set_ready(True)
                 elif kind == "setup_ok":
                     self._set_ready(True)
+                    self.player_ready = self.tools.has_player()
                     if ev[1]:
                         v = self.tools.versions()
                         messagebox.showinfo(self.T("app_title"), self.T("update_done") + "\n\n" +
@@ -668,6 +844,8 @@ class App:
                 elif kind == "info":
                     self.btn_load.state(["!disabled"])
                     self.thumb_img = None
+                    self.pl_checked = None
+                    self._audio_idx = 0
                     self.show_info(ev[1])
                 elif kind == "info_fail":
                     self.load_error = ev[1]

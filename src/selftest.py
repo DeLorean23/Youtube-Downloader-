@@ -44,20 +44,22 @@ def _ui(app, fn, *a):
     return box.get("r")
 
 
-def _shot(app, out, name):
+def _shot(app, out, name, win=None, full=False):
     def grab():
-        app.root.deiconify()
-        app.root.lift()
-        app.root.attributes("-topmost", True)
-        app.root.update()
-        return (app.root.winfo_rootx(), app.root.winfo_rooty(), app.root.winfo_width(), app.root.winfo_height())
+        w = win or app.root
+        w.deiconify()
+        w.lift()
+        w.attributes("-topmost", True)
+        w.update()
+        return (w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height())
 
     time.sleep(0.8)
     x, y, w, h = _ui(app, grab)
     time.sleep(0.8)
     try:
         from PIL import ImageGrab
-        ImageGrab.grab(bbox=(x, y, x + w, y + h)).save(os.path.join(out, name + ".png"))
+        (ImageGrab.grab() if full else ImageGrab.grab(bbox=(x, y, x + w, y + h))).save(
+            os.path.join(out, name + ".png"))
     except Exception as e:
         with open(os.path.join(out, "screenshot-fehler.txt"), "a", encoding="utf-8") as f:
             f.write("%s: %s\n" % (name, e))
@@ -168,11 +170,67 @@ def _run(app, out):
 
         _ui(app, with_chapters)
         _shot(app, out, "01-video-deutsch")
-        for idx, name in ((1, "02-video-englisch"), (2, "03-video-italienisch"), (0, None)):
+        import i18n
+        check(not i18n.missing_keys(), "alle Texte in allen %d Sprachen vorhanden %s" % (len(i18n.LANGS),
+                                                                                          i18n.missing_keys()))
+        codes = [c for c, _ in i18n.LANGS]
+        for code, name in (("en", "02-video-englisch"), ("it", "03-video-italienisch"),
+                           ("ru", "03b-video-russisch"), ("pl", "03c-video-polnisch"), ("de", None)):
+            idx = codes.index(code)
             _ui(app, app.lang_box.current, idx)
             _ui(app, app.on_lang)
             if name:
                 _shot(app, out, name)
+
+        # Rechtsklick-Menü im Link-Feld: Einfügen
+        def ctx_test():
+            app.root.clipboard_clear()
+            app.root.clipboard_append("https://youtu.be/rechtsklick")
+            app.url_entry.delete(0, "end")
+            m = app.build_context_menu(app.url_entry)
+            m.post(app.url_entry.winfo_rootx() + 40, app.url_entry.winfo_rooty() + 20)
+            return m
+
+        menu = _ui(app, ctx_test)
+        _shot(app, out, "03d-rechtsklick-menue", full=True)
+
+        def ctx_paste():
+            menu.invoke(2)  # Einfügen
+            menu.unpost()
+            got = app.url_var.get()
+            app.url_var.set(file_url)
+            return got
+
+        check(_ui(app, ctx_paste) == "https://youtu.be/rechtsklick", "Rechtsklick → Einfügen")
+
+        # Tonspur-Auswahl (mehrere Sprachen)
+        fake = core.video_from_json({"id": "x", "title": "Film", "duration": 100, "formats": [
+            {"format_id": "a1", "acodec": "opus", "vcodec": "none", "language": "de-DE",
+             "format_note": "German (Germany), medium"},
+            {"format_id": "a2", "acodec": "opus", "vcodec": "none", "language": "en-US",
+             "format_note": "English (United States) original, medium", "language_preference": 10},
+            {"format_id": "v1", "vcodec": "avc1", "acodec": "none", "height": 720}]})
+        check([t["lang"] for t in fake["audio_tracks"]] == ["en-US", "de-DE"] and fake["audio_tracks"][0]["original"],
+              "Tonspuren erkannt: %s" % fake["audio_tracks"])
+        args = core._video_args(720, "de-DE")
+        check("bv*+ba[language=de-DE]/bv*+ba/b" in args, "MP4 mit Tonspur de-DE: %s" % args[:2])
+
+        def show_tracks():
+            info = dict(app.info)
+            info["audio_tracks"] = fake["audio_tracks"]
+            app.show_info(info)
+            app.audio_box.current(1)
+            return app.audio_langs[app.audio_box.current()]
+
+        check(_ui(app, show_tracks) == "de-DE", "Tonspur im Fenster wählbar")
+        _shot(app, out, "03e-tonspur-auswahl")
+
+        def no_tracks():
+            info = dict(app.info)
+            info["audio_tracks"] = []
+            app.show_info(info)
+
+        _ui(app, no_tracks)
 
         def queue(mode, frm=None, to=None, sfmt=None):
             app.opt["mode"].set(mode)
@@ -190,11 +248,17 @@ def _run(app, out):
         _ui(app, queue, "section", "0:03", "0:09", "mp4")
 
         def playlist():
+            app.pl_checked = None
             app.show_info({"type": "playlist", "title": "Test Liste", "uploader": "DeLorean23", "thumbnail": None,
-                           "entries": [{"url": file_url, "title": "Eins"}, {"url": file_url, "title": "Zwei"}]})
+                           "entries": [{"url": file_url, "title": "Eins", "duration": 20},
+                                       {"url": file_url, "title": "Zwei", "duration": 20},
+                                       {"url": file_url, "title": "Drei", "duration": 20}]})
+            all_on = sorted(app.pl_checked) == [0, 1, 2]
+            app._pl_toggle("1")  # Haken bei "Zwei" entfernen
+            return all_on
 
-        _ui(app, playlist)
-        _shot(app, out, "04-playlist")
+        check(_ui(app, playlist), "Playlist: am Anfang alle Haken gesetzt")
+        _shot(app, out, "04-playlist-haken")
         _ui(app, queue, "mp3")
         _shot(app, out, "05-warteschlange-laeuft")
         finished = _wait(lambda: all(j.state not in ("waiting", "running") for j in app.jobs), 15 * 60)
@@ -228,10 +292,12 @@ def _run(app, out):
         check(sec and near(sec[0]["dauer"], 7, 1.0), "Abschnitt MP3 0:05–0:12: %s" % sec)
         sec = [v for k, v in info.items() if k.startswith("Testvideo (0.03-0.09)") and k.endswith(".mp4")]
         check(sec and near(sec[0]["dauer"], 6, 1.5), "Abschnitt MP4 0:03–0:09: %s" % sec)
-        for n, title in ((1, "Eins"), (2, "Zwei")):
+        for n, title in ((1, "Eins"), (3, "Drei")):
             p = [v for k, v in info.items() if k.startswith("Test Liste" + os.sep + "%02d - " % n)]
             check(p and p[0]["tags"].get("album") == "Test Liste" and p[0]["tags"].get("track", "").startswith(str(n)),
                   "Playlist Titel %d: %s" % (n, p))
+        p = [k for k in info if k.startswith("Test Liste" + os.sep + "02 - ")]
+        check(not p, "Playlist: Titel ohne Haken wurde nicht geladen %s" % p)
         leftovers = [k for k in info if os.sep + ".ytd-" in os.sep + k or k.endswith(".part")]
         check(not leftovers, "keine Reste von Zwischendateien: %s" % leftovers)
 
@@ -251,6 +317,25 @@ def _run(app, out):
         sums = [_summary(app.tools, p) for p in parts]
         check(len(sums) == 2 and all(x["cover"] for x in sums) and near(sums[1]["dauer"], 6, 0.6),
               "Kapitel mit Cover: %s" % sums)
+
+        # Suchfenster mit Player (Testvideo vom eigenen Webserver)
+        if not core.IS_WIN:
+            os.environ["YTD_MPV_VO"] = "x11"  # virtueller Bildschirm ohne Grafikkarte
+        say("  Player:", app.tools.mpv, "vorhanden" if app.tools.has_player() else "FEHLT", app.player_error or "")
+        check(app.tools.has_player(), "Player eingerichtet")
+        sw = _ui(app, app.open_search)
+        _ui(app, sw.qvar.set, "DeLorean")
+        _ui(app, sw.play, file_url, "Testvideo")
+        time.sleep(8)
+        playing = sw.player is not None and sw.player.poll() is None
+        _shot(app, out, "07-suche-player", win=sw.win)
+        check(playing, "Video läuft im kleinen Player")
+        _ui(app, sw.do_search, "DeLorean Tube")
+        _wait(lambda: sw.status.cget("text") not in (app.T("searching"),), 90)
+        time.sleep(3)
+        say("  YouTube-Suche (nur Info):", len(sw.results), "Treffer", sw.status.cget("text")[:300])
+        _shot(app, out, "08-suche-ergebnisse", win=sw.win)
+        _ui(app, sw.close)
 
         # Echtes YouTube (GitHub-Server werden oft gesperrt – nur zur Info)
         say("")

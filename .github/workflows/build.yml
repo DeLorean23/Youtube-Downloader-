@@ -1,4 +1,4 @@
-name: Windows-EXE bauen
+name: Windows-EXE und Linux-AppImage bauen
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +19,7 @@ jobs:
           python-version: "3.12"
 
       - name: Werkzeuge installieren
-        run: python -m pip install --upgrade pip pyinstaller pillow
+        run: python -m pip install --upgrade pip pyinstaller pillow certifi py7zr
 
       - name: EXE bauen
         run: >
@@ -30,10 +30,11 @@ jobs:
           --add-data "src/icon.ico;."
           --add-data "src/logo.png;."
           --paths src
-          --hidden-import selftest
+          --hidden-import selftest --hidden-import search --hidden-import theme --hidden-import i18n
+          --collect-submodules py7zr
           src/app.py
 
-      - name: Selbsttest (Oberfläche, alle Download-Arten)
+      - name: Selbsttest Windows
         timeout-minutes: 40
         shell: pwsh
         run: |
@@ -42,39 +43,128 @@ jobs:
           $r = Get-Content selftest-out\ergebnis.txt -ErrorAction SilentlyContinue
           if ($r -ne "OK") { Write-Error "Selbsttest fehlgeschlagen"; exit 1 }
 
-      - name: Testprotokoll speichern (Zweig test-logs)
+      - name: Testprotokoll speichern (Zweig test-logs-windows)
         if: always()
         shell: bash
         run: |
           mkdir -p /tmp/log
-          if [ -d selftest-out ]; then
-            cp selftest-out/*.png selftest-out/*.txt selftest-out/*.json /tmp/log/ 2>/dev/null || true
-          fi
+          cp selftest-out/*.png selftest-out/*.txt selftest-out/*.json /tmp/log/ 2>/dev/null || true
           [ "$(ls -A /tmp/log)" ] || echo "kein Ergebnis" > /tmp/log/leer.txt
           git config user.name "build-bot"
           git config user.email "build-bot@users.noreply.github.com"
-          git checkout --orphan test-logs-tmp
+          git checkout --orphan logs-tmp
           git rm -rqf --cached . || true
           rm -rf test-log && mkdir test-log && cp /tmp/log/* test-log/
           git add -f test-log
-          git commit -qm "Selbsttest ${{ github.run_number }}"
-          git push -f origin HEAD:test-logs
+          git commit -qm "Selbsttest Windows ${{ github.run_number }}"
+          git push -f origin HEAD:test-logs-windows
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Youtube-Downloader
+          name: windows
           path: dist/Youtube-Downloader.exe
 
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Werkzeuge installieren
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q python3-tk python3-venv python3-dev xvfb libfuse2 file
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q --upgrade pip pyinstaller pillow certifi
+
+      - name: Programm bauen
+        run: >
+          /tmp/venv/bin/pyinstaller --noconfirm --clean --onedir --windowed
+          --name youtube-downloader
+          --add-data "src/icon.ico:."
+          --add-data "src/logo.png:."
+          --paths src
+          --hidden-import selftest --hidden-import search --hidden-import theme --hidden-import i18n
+          --hidden-import PIL._tkinter_finder
+          src/app.py
+
+      - name: AppImage bauen
+        run: |
+          mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/256x256/apps
+          cp -r dist/youtube-downloader/* AppDir/usr/bin/
+          cp icon.png AppDir/youtube-downloader.png
+          cp icon.png AppDir/usr/share/icons/hicolor/256x256/apps/youtube-downloader.png
+          cat > AppDir/youtube-downloader.desktop <<'DESK'
+          [Desktop Entry]
+          Type=Application
+          Name=Youtube Downloader
+          Comment=YouTube videos as MP3 or MP4 – Created by DeLorean23
+          Exec=youtube-downloader
+          Icon=youtube-downloader
+          Categories=AudioVideo;Network;
+          Terminal=false
+          DESK
+          sed -i 's/^ *//' AppDir/youtube-downloader.desktop
+          cat > AppDir/AppRun <<'RUN'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/youtube-downloader" "$@"
+          RUN
+          sed -i 's/^ *//' AppDir/AppRun
+          chmod +x AppDir/AppRun
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O appimagetool
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir Youtube-Downloader-x86_64.AppImage
+          ls -la Youtube-Downloader-x86_64.AppImage
+
+      - name: Selbsttest Linux
+        timeout-minutes: 40
+        run: |
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          xvfb-run -a -s "-screen 0 1400x950x24" ./Youtube-Downloader-x86_64.AppImage --selftest selftest-out || true
+          cat selftest-out/selbsttest.txt || true
+          [ "$(cat selftest-out/ergebnis.txt 2>/dev/null)" = "OK" ]
+
+      - name: Testprotokoll speichern (Zweig test-logs-linux)
+        if: always()
+        run: |
+          mkdir -p /tmp/log
+          cp selftest-out/*.png selftest-out/*.txt selftest-out/*.json /tmp/log/ 2>/dev/null || true
+          [ "$(ls -A /tmp/log)" ] || echo "kein Ergebnis" > /tmp/log/leer.txt
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git checkout --orphan logs-tmp
+          git rm -rqf --cached . || true
+          rm -rf test-log && mkdir test-log && cp /tmp/log/* test-log/
+          git add -f test-log
+          git commit -qm "Selbsttest Linux ${{ github.run_number }}"
+          git push -f origin HEAD:test-logs-linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: Youtube-Downloader-x86_64.AppImage
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
       - name: Veröffentlichen
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Youtube Downloader 1.0 (Build ${{ github.run_number }})
+          name: Youtube Downloader 1.1 (Build ${{ github.run_number }})
           make_latest: true
           body: |
-            **Youtube Downloader** für Windows (64-bit) – Deutsch / English / Italiano.
+            **Youtube Downloader** – Windows (64-bit) und Linux (AppImage).
+            12 Sprachen, YouTube-Suche mit Player, Playlist-Auswahl mit Haken, Tonspur-Auswahl.
 
-            Einfach `Youtube-Downloader.exe` herunterladen und starten, keine Installation nötig.
+            - Windows: `Youtube-Downloader.exe` herunterladen und starten.
+            - Linux: `Youtube-Downloader-x86_64.AppImage` herunterladen, ausführbar machen und starten.
 
             Created by DeLorean23
-          files: dist/Youtube-Downloader.exe
+          files: |
+            out/windows/Youtube-Downloader.exe
+            out/linux/Youtube-Downloader-x86_64.AppImage

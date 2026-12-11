@@ -75,18 +75,79 @@ def default_download_dir():
 
 # ---------------------------------------------------------------- Hilfsprogramme
 
-TOOL_SOURCES = [
-    # (Name, URL, Dateien im Archiv (oder None = direkt die Datei))
-    ("yt-dlp", "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", None),
-    ("ffmpeg", "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/"
-               "ffmpeg-master-latest-win64-gpl.zip", ["ffmpeg.exe", "ffprobe.exe"]),
-    ("deno", "https://github.com/denoland/deno/releases/latest/download/"
-             "deno-x86_64-pc-windows-msvc.zip", ["deno.exe"]),
-]
+DEV = bool(os.environ.get("YTD_DEV"))  # Entwicklung: Programme aus dem PATH nehmen
+FROZEN = getattr(sys, "frozen", False)
+
+
+def child_env():
+    """Umgebung für gestartete Programme (ohne die Bibliothekspfade des gepackten Programms)."""
+    env = os.environ.copy()
+    if FROZEN and not IS_WIN:
+        orig = env.get("LD_LIBRARY_PATH_ORIG")
+        if orig is not None:
+            env["LD_LIBRARY_PATH"] = orig
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+        for k in ("PYTHONHOME", "PYTHONPATH", "TCL_LIBRARY", "TK_LIBRARY"):
+            env.pop(k, None)
+    return env
+
+
+_SSL = None
+
+
+def ssl_context():
+    global _SSL
+    if _SSL is None:
+        import ssl
+        try:
+            import certifi
+            _SSL = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            _SSL = ssl.create_default_context()
+    return _SSL
+
+
+def http_get(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    return urllib.request.urlopen(req, timeout=timeout, context=ssl_context())
+
+
+if IS_WIN:
+    TOOL_SOURCES = [
+        # (Name, URL, Dateien im Archiv (None = die Datei selbst), Zielname)
+        ("yt-dlp", "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", None, "yt-dlp.exe"),
+        ("ffmpeg", "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/"
+                   "ffmpeg-master-latest-win64-gpl.zip", ["ffmpeg.exe", "ffprobe.exe"], None),
+        ("deno", "https://github.com/denoland/deno/releases/latest/download/"
+                 "deno-x86_64-pc-windows-msvc.zip", ["deno.exe"], None),
+    ]
+else:
+    TOOL_SOURCES = [
+        ("yt-dlp", "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux", None, "yt-dlp"),
+        ("ffmpeg", "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/"
+                   "ffmpeg-master-latest-linux64-gpl.tar.xz", ["ffmpeg", "ffprobe"], None),
+        ("deno", "https://github.com/denoland/deno/releases/latest/download/"
+                 "deno-x86_64-unknown-linux-gnu.zip", ["deno"], None),
+    ]
+
+# Player (mpv): neueste Version über die GitHub-Schnittstelle suchen
+MPV_SOURCES_WIN = [("zhongfly/mpv-winbuild", r"^mpv-x86_64-\d{8}-git-[0-9a-f]+\.7z$"),
+                   ("shinchiro/mpv-winbuild-cmake", r"^mpv-x86_64-\d{8}-git-[0-9a-f]+\.7z$"),
+                   ("zhongfly/mpv-winbuild", r"^mpv-x86_64-v3-\d{8}-git-[0-9a-f]+\.7z$")]
+MPV_SOURCES_LINUX = [("pkgforge-dev/mpv-AppImage", r"x86_64.*\.AppImage$")]
+
+
+def find_release_asset(repo, pattern):
+    data = json.load(http_get("https://api.github.com/repos/%s/releases/latest" % repo, timeout=30))
+    for a in data.get("assets") or []:
+        if re.search(pattern, a.get("name", "")):
+            return a["browser_download_url"], a["name"]
+    raise RuntimeError("keine passende Datei in " + repo)
 
 
 class Tools:
-    """Pfade zu yt-dlp, ffmpeg, ffprobe und deno."""
+    """Pfade zu yt-dlp, ffmpeg, ffprobe, deno und dem Player mpv."""
 
     def __init__(self):
         self.dir = os.path.join(data_dir(), "tools")
@@ -96,9 +157,14 @@ class Tools:
         self.ffmpeg = os.path.join(self.dir, "ffmpeg" + ext)
         self.ffprobe = os.path.join(self.dir, "ffprobe" + ext)
         self.deno = os.path.join(self.dir, "deno" + ext)
+        self.mpv = os.path.join(self.dir, "mpv.exe") if IS_WIN else os.path.join(self.dir, "mpv-app", "AppRun")
         if not IS_WIN:
-            # Entwicklung/Test unter Linux: Programme aus dem PATH
-            for attr, name in (("ytdlp", "yt-dlp"), ("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"), ("deno", "deno")):
+            sysmpv = shutil.which("mpv")
+            if sysmpv and not os.path.isfile(self.mpv):
+                self.mpv = sysmpv  # vorhandenes mpv vom System nutzen
+        if DEV:
+            for attr, name in (("ytdlp", "yt-dlp"), ("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"),
+                               ("deno", "deno"), ("mpv", "mpv")):
                 p = shutil.which(name)
                 if p:
                     setattr(self, attr, p)
@@ -113,47 +179,127 @@ class Tools:
             out.append("yt-dlp")
         if not (os.path.isfile(self.ffmpeg) and os.path.isfile(self.ffprobe)):
             out.append("ffmpeg")
-        if not os.path.isfile(self.deno) and IS_WIN:
+        if not os.path.isfile(self.deno) and not DEV:
             out.append("deno")
         return out
 
+    def has_player(self):
+        return os.path.isfile(self.mpv)
+
     def install(self, names, progress=None):
         """Lädt die genannten Programme (neu) herunter. progress(name, prozent oder None)."""
-        for name, url, members in TOOL_SOURCES:
+        if DEV:
+            return
+        for name, url, members, target in TOOL_SOURCES:
             if name not in names:
                 continue
-            if not IS_WIN:
-                raise RuntimeError(name + " fehlt (unter Linux bitte selbst installieren)")
             tmp = os.path.join(self.dir, name + ".download")
             _download(url, tmp, lambda p, n=name: progress and progress(n, p))
             if members is None:
-                target = os.path.join(self.dir, os.path.basename(url))
-                _replace(tmp, target)
+                final = os.path.join(self.dir, target)
+                _replace(tmp, final)
+                _make_exec(final)
             else:
-                with zipfile.ZipFile(tmp) as z:
-                    for m in members:
-                        info = next((i for i in z.infolist() if i.filename.replace("\\", "/").split("/")[-1] == m), None)
-                        if info is None:
-                            raise RuntimeError(m + " nicht im Archiv")
-                        part = os.path.join(self.dir, m + ".new")
-                        with z.open(info) as src, open(part, "wb") as dst:
-                            shutil.copyfileobj(src, dst, 1 << 20)
-                        _replace(part, os.path.join(self.dir, m))
+                _extract(tmp, members, self.dir)
                 os.remove(tmp)
             if progress:
                 progress(name, 100.0)
 
+    def install_player(self, progress=None):
+        """Player mpv laden. Fehler hier verhindern keine Downloads."""
+        if DEV:
+            return
+        if not IS_WIN:
+            sysmpv = shutil.which("mpv")
+            if sysmpv:
+                self.mpv = sysmpv
+                return
+        sources = MPV_SOURCES_WIN if IS_WIN else MPV_SOURCES_LINUX
+        last = None
+        for repo, pattern in sources:
+            try:
+                url, name = find_release_asset(repo, pattern)
+                tmp = os.path.join(self.dir, "mpv.download")
+                _download(url, tmp, lambda p: progress and progress("mpv", p))
+                if IS_WIN:
+                    import py7zr
+                    with py7zr.SevenZipFile(tmp, "r") as z:
+                        names = [n for n in z.getnames() if n.replace("\\", "/").split("/")[-1] == "mpv.exe"]
+                        if not names:
+                            raise RuntimeError("mpv.exe nicht im Archiv")
+                        z.extract(path=os.path.join(self.dir, "mpv-tmp"), targets=names)
+                    src = os.path.join(self.dir, "mpv-tmp", names[0])
+                    _replace(src, os.path.join(self.dir, "mpv.exe"))
+                    shutil.rmtree(os.path.join(self.dir, "mpv-tmp"), ignore_errors=True)
+                    self.mpv = os.path.join(self.dir, "mpv.exe")
+                else:
+                    _make_exec(tmp)
+                    work = os.path.join(self.dir, "mpv-unpack")
+                    shutil.rmtree(work, ignore_errors=True)
+                    os.makedirs(work)
+                    r = subprocess.run([tmp, "--appimage-extract"], cwd=work, capture_output=True,
+                                       env=child_env(), timeout=600)
+                    root = os.path.join(work, "squashfs-root")
+                    if r.returncode != 0 or not os.path.isfile(os.path.join(root, "AppRun")):
+                        raise RuntimeError("mpv-AppImage konnte nicht entpackt werden")
+                    dest = os.path.join(self.dir, "mpv-app")
+                    shutil.rmtree(dest, ignore_errors=True)
+                    os.replace(root, dest)
+                    shutil.rmtree(work, ignore_errors=True)
+                    os.remove(tmp)
+                    self.mpv = os.path.join(dest, "AppRun")
+                if progress:
+                    progress("mpv", 100.0)
+                return
+            except Exception as e:  # nächste Quelle versuchen
+                last = e
+        raise RuntimeError("mpv: %s" % last)
+
     def versions(self):
         out = {}
         for name, cmd in (("yt-dlp", [self.ytdlp, "--version"]), ("ffmpeg", [self.ffmpeg, "-version"]),
-                          ("deno", [self.deno, "--version"])):
+                          ("deno", [self.deno, "--version"]), ("mpv", [self.mpv, "--version"])):
             try:
-                r = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
-                                   creationflags=NO_WINDOW, encoding="utf-8", errors="replace")
+                r = run_hidden(cmd, timeout=120)
                 out[name] = (r.stdout or r.stderr).strip().splitlines()[0]
             except Exception as e:
                 out[name] = "FEHLT: %s" % e
         return out
+
+
+def _make_exec(path):
+    if not IS_WIN:
+        os.chmod(path, 0o755)
+
+
+def _extract(archive, members, dest):
+    if archive.endswith(".download") and zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as z:
+            for m in members:
+                info = next((i for i in z.infolist() if i.filename.replace("\\", "/").split("/")[-1] == m), None)
+                if info is None:
+                    raise RuntimeError(m + " nicht im Archiv")
+                part = os.path.join(dest, m + ".new")
+                with z.open(info) as src, open(part, "wb") as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
+                _replace(part, os.path.join(dest, m))
+                _make_exec(os.path.join(dest, m))
+        return
+    import tarfile
+    with tarfile.open(archive, "r:*") as t:
+        found = {}
+        for ti in t:
+            base = ti.name.split("/")[-1]
+            if base in members and ti.isfile() and "/bin/" in "/" + ti.name:
+                found[base] = ti
+        for m in members:
+            if m not in found:
+                raise RuntimeError(m + " nicht im Archiv")
+            part = os.path.join(dest, m + ".new")
+            with t.extractfile(found[m]) as src, open(part, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+            _replace(part, os.path.join(dest, m))
+            _make_exec(os.path.join(dest, m))
 
 
 def _replace(src, dst):
@@ -167,8 +313,7 @@ def _replace(src, dst):
 
 
 def _download(url, path, progress):
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
+    with http_get(url, timeout=60) as r, open(path, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         got = 0
         last = 0
@@ -190,7 +335,7 @@ def _download(url, path, progress):
 
 def run_hidden(cmd, timeout=None):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", env=child_env(), stdin=subprocess.DEVNULL)
 
 
 def safe_name(name, maxlen=150):
@@ -313,6 +458,23 @@ def video_from_json(d):
         heights[h] = max(heights.get(h, 0), size)
     res = [(h, int((heights[h] + audio_size) / (1024 * 1024)) if heights[h] else None)
            for h in sorted(heights, reverse=True)]
+    # Tonspuren (mehrsprachige Videos)
+    tracks = {}
+    for f in d.get("formats") or []:
+        lang = f.get("language")
+        if not lang or f.get("acodec") in (None, "none"):
+            continue
+        note = (f.get("format_note") or "").split(",")[0].strip()
+        pref = f.get("language_preference") or 0
+        is_orig = "original" in note.lower() or pref >= 10
+        name = re.sub(r"\s*\boriginal\b", "", note, flags=re.I).strip() or lang
+        t = tracks.setdefault(lang, {"lang": lang, "name": name, "original": False})
+        t["original"] = t["original"] or is_orig
+        if len(name) > len(t["name"]):
+            t["name"] = name
+    audio_tracks = sorted(tracks.values(), key=lambda t: (not t["original"], t["name"].lower()))
+    if len(audio_tracks) < 2:
+        audio_tracks = []
     chapters = []
     for c in d.get("chapters") or []:
         chapters.append({"start": float(c.get("start_time") or 0),
@@ -329,7 +491,32 @@ def video_from_json(d):
         "is_live": d.get("is_live") or d.get("live_status") in ("is_live", "is_upcoming"),
         "resolutions": res,
         "chapters": chapters,
+        "audio_tracks": audio_tracks,
     }
+
+
+def search(tools, query, count=30):
+    """YouTube-Suche: Liste von Videos (ohne Download)."""
+    cmd = _ytdlp_base(tools) + ["-J", "--no-warnings", "--flat-playlist", "ytsearch%d:%s" % (count, query)]
+    r = run_hidden(cmd, timeout=120)
+    if r.returncode != 0 or not r.stdout.strip():
+        err = [l for l in (r.stderr or "").splitlines() if l.startswith("ERROR")]
+        raise InfoError((err[-1] if err else (r.stderr or "").strip()[-400:]) or "unbekannter Fehler")
+    out = []
+    for e in json.loads(r.stdout).get("entries") or []:
+        if not e or not e.get("id"):
+            continue
+        if e.get("ie_key") not in (None, "Youtube") or len(e["id"]) != 11:
+            continue  # Kanäle / Playlists in den Ergebnissen überspringen
+        out.append({
+            "id": e["id"],
+            "url": "https://www.youtube.com/watch?v=" + e["id"],
+            "title": e.get("title") or e["id"],
+            "channel": e.get("channel") or e.get("uploader") or "",
+            "duration": e.get("duration"),
+            "thumb": "https://i.ytimg.com/vi/%s/mqdefault.jpg" % e["id"],
+        })
+    return out
 
 
 # ---------------------------------------------------------------- Downloads
@@ -346,7 +533,7 @@ class Job:
     _next = 1
 
     def __init__(self, url, title, kind, outdir, height=0, start=None, end=None, section_fmt="mp3",
-                 album=None, track=None, chapters=None, uploader=""):
+                 album=None, track=None, chapters=None, uploader="", audio_lang=None):
         self.id = Job._next
         Job._next += 1
         self.url = url
@@ -361,6 +548,7 @@ class Job:
         self.track = track        # Titelnummer
         self.chapters = chapters or []
         self.uploader = uploader
+        self.audio_lang = audio_lang  # gewählte Tonspur (Sprache), None = Standard
         self.state = "waiting"    # waiting | running | done | failed | cancelled
         self.percent = 0.0
         self.status = "waiting"
@@ -377,14 +565,16 @@ CROP_COVER = ("ThumbnailsConvertor+FFmpeg_o:-c:v mjpeg -vf "
 PROGRESS_TMPL = "download:[P]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"
 
 
-def _audio_args():
-    return ["-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "192K",
+def _audio_args(lang=None):
+    fmt = "ba[language=%s]/bestaudio/best" % lang if lang else "bestaudio/best"
+    return ["-f", fmt, "-x", "--audio-format", "mp3", "--audio-quality", "192K",
             "--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg", "--ppa", CROP_COVER]
 
 
-def _video_args(height):
+def _video_args(height, lang=None):
     sort = "res:%d,vcodec:h264,acodec:m4a" % height if height else "res,vcodec:h264,acodec:m4a"
-    return ["-f", "bv*+ba/b", "-S", sort, "--merge-output-format", "mp4", "--embed-metadata"]
+    fmt = "bv*+ba[language=%s]/bv*+ba/b" % lang if lang else "bv*+ba/b"
+    return ["-f", fmt, "-S", sort, "--merge-output-format", "mp4", "--embed-metadata"]
 
 
 def _name_prefix(job):
@@ -401,13 +591,15 @@ def run_job(job, tools, on_update, extra_args=None):
     args = []
     phases = 1
     tmpl = _name_prefix(job) + "%(title)s.%(ext)s"
+    lang = job.audio_lang
     if job.kind == "mp3":
-        args = _audio_args()
+        args = _audio_args(lang)
     elif job.kind == "mp4":
-        args = _video_args(job.height)
+        args = _video_args(job.height, lang)
         phases = 2
     elif job.kind == "section":
-        args = _audio_args() if job.section_fmt == "mp3" else _video_args(job.height) + ["--force-keyframes-at-cuts"]
+        args = (_audio_args(lang) if job.section_fmt == "mp3"
+                else _video_args(job.height, lang) + ["--force-keyframes-at-cuts"])
         phases = 1 if job.section_fmt == "mp3" else 2
         args += ["--download-sections", "*%s-%s" % (job.start, job.end)]
         tmpl = "%(title)s (" + fmt_time(job.start).replace(":", ".") + "-" + fmt_time(job.end).replace(":", ".") + ").%(ext)s"
@@ -431,7 +623,8 @@ def _ytdlp_download(job, tools, args, tmpl, outdir, phases, on_update):
     job.percent = 0.0
     on_update(job)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
-                            encoding="utf-8", errors="replace", bufsize=1)
+                            encoding="utf-8", errors="replace", bufsize=1, env=child_env(),
+                            stdin=subprocess.DEVNULL)
     job.proc = proc
     files, errors, tail = [], [], []
     phase, last_p = 0, 0.0
@@ -510,7 +703,8 @@ def tag_file(tools, path, album=None, track=None):
 def _run_chapters(job, tools, on_update, extra_args):
     tmpdir = tempfile.mkdtemp(prefix=".ytd-", dir=job.outdir)
     try:
-        files = _ytdlp_download(job, tools, _audio_args() + extra_args, "full.%(ext)s", tmpdir, 1, on_update)
+        files = _ytdlp_download(job, tools, _audio_args(job.audio_lang) + extra_args, "full.%(ext)s", tmpdir, 1,
+                                on_update)
         if job.cancel_flag.is_set():
             raise Cancelled()
         job.status = "splitting"
@@ -560,7 +754,6 @@ def open_folder(path):
     os.makedirs(path, exist_ok=True)
     if IS_WIN:
         os.startfile(path)  # noqa
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", path])
     else:
-        subprocess.Popen(["xdg-open", path])
+        subprocess.Popen(["xdg-open", path], env=child_env(), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
