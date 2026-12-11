@@ -753,6 +753,14 @@ class App:
 
 
 def main():
+    # Fenster-Programm ohne Konsole: Fehlermeldungen in eine Datei schreiben
+    if sys.stderr is None or sys.stdout is None:
+        try:
+            log = open(os.path.join(core.data_dir(), "fehler.log"), "a", encoding="utf-8", buffering=1)
+            sys.stderr = sys.stderr or log
+            sys.stdout = sys.stdout or log
+        except Exception:
+            pass
     selftest = None
     if "--selftest" in sys.argv:
         i = sys.argv.index("--selftest")

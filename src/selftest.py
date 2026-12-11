@@ -128,7 +128,7 @@ def _run(app, out):
                              "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=20",
                              "-f", "lavfi", "-i", "sine=frequency=440:duration=20:sample_rate=44100",
                              "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-                             "-shortest", src], timeout=300)
+                             "-movflags", "+faststart", "-shortest", src], timeout=300)
         check(r.returncode == 0 and os.path.isfile(src), "Testvideo erzeugt")
         # über einen kleinen Webserver ausliefern (wie eine echte Video-Adresse)
         import functools
