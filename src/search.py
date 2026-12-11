@@ -36,8 +36,9 @@ class SearchWindow:
 
         w = self.win = tk.Toplevel(app.root)
         w.configure(bg=BG)
-        w.geometry("1180x700")
-        w.minsize(900, 520)
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        w.geometry("%dx%d" % (min(1180, max(900, sw - 40)), min(700, max(520, sh - 90))))
+        w.minsize(860, 500)
         try:
             if core.IS_WIN:
                 w.iconbitmap(resource("icon.ico"))
